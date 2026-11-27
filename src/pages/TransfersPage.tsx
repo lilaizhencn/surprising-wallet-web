@@ -27,7 +27,7 @@ import { useApiQuery } from '../hooks/useApiQuery';
 import { useServerPagination } from '../hooks/useServerPagination';
 import { useI18n } from '../i18n';
 import { emptyPage, type PageResponse } from '../types/pagination';
-import { formatAmount, formatDate, queryString } from '../utils/format';
+import { compareDecimals, formatAmount, formatDate, queryString } from '../utils/format';
 
 type TransferType = 'deposits' | 'withdrawals';
 
@@ -174,7 +174,7 @@ function TransferForm({ type }: { type: TransferType }) {
     (account) => account.chain === selectedChain && account.status === 'ACTIVE',
   );
   const gasReady = Boolean(
-    selectedGas && Number(selectedGas.availableBalance) > 0,
+    selectedGas && compareDecimals(selectedGas.availableBalance, 0) > 0,
   );
 
   const statusOptions = (type === 'deposits'

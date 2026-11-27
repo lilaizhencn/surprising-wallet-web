@@ -53,7 +53,7 @@ import type {
   TenantWebhookDelivery,
   TenantWithdrawal,
 } from '../types/platform';
-import { formatAmount, formatDate } from '../utils/format';
+import { compareDecimals, formatAmount, formatDate } from '../utils/format';
 import { useI18n } from '../i18n';
 
 type EditTenantForm = {
@@ -120,7 +120,7 @@ const gasColumns: TableColumnsType<TenantGasAccount> = [
     render: (_, row) => (
       <Typography.Text
         type={
-          Number(row.availableBalance) < Number(row.lowBalanceThreshold)
+          compareDecimals(row.availableBalance, row.lowBalanceThreshold) < 0
             ? 'danger'
             : undefined
         }

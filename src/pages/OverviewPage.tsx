@@ -15,7 +15,7 @@ import { StatusText } from '../components/StatusText';
 import { AssetLogo, ChainLogo } from '../components/Web3Logo';
 import { useApiQuery } from '../hooks/useApiQuery';
 import type { PageResponse } from '../types/pagination';
-import { formatAmount, formatDate } from '../utils/format';
+import { compareDecimals, formatAmount, formatDate, sumDecimals } from '../utils/format';
 import { useI18n } from '../i18n';
 
 type AssetRow = {
@@ -57,10 +57,10 @@ type AssetSummary = {
   assetSymbol: string;
   kind: 'NATIVE' | 'TOKEN';
   chains: string[];
-  availableBalance: number;
-  lockedBalance: number;
-  totalBalance: number;
-  valueUsd?: number;
+  availableBalance: string;
+  lockedBalance: string;
+  totalBalance: string;
+  valueUsd?: string;
   addressCount: number;
   details: AssetRow[];
 };
@@ -201,7 +201,7 @@ export default function OverviewPage() {
 
   const assets = query.data?.dashboard.assets ?? [];
   const totalAddresses = assets.reduce((sum, row) => sum + row.addressCount, 0);
-  const activeAssets = assets.filter((row) => Number(row.totalBalance) !== 0).length;
+  const activeAssets = assets.filter((row) => compareDecimals(row.totalBalance, 0) !== 0).length;
   const degradedWebhooks = (query.data?.webhooks ?? []).filter(
     (row) => row.status !== 'ACTIVE' || (row.successRate24h ?? 100) < 95,
   );
@@ -220,25 +220,25 @@ export default function OverviewPage() {
         assetSymbol,
         kind: details.every((row) => row.nativeAsset) ? 'NATIVE' : 'TOKEN',
         chains: [...new Set(details.map((row) => row.chain))],
-        availableBalance: details.reduce((sum, row) => sum + Number(row.availableBalance), 0),
-        lockedBalance: details.reduce((sum, row) => sum + Number(row.lockedBalance), 0),
-        totalBalance: details.reduce((sum, row) => sum + Number(row.totalBalance), 0),
+        availableBalance: sumDecimals(details.map((row) => row.availableBalance)),
+        lockedBalance: sumDecimals(details.map((row) => row.lockedBalance)),
+        totalBalance: sumDecimals(details.map((row) => row.totalBalance)),
         valueUsd: priced.length
-          ? priced.reduce((sum, row) => sum + Number(row.valueUsd), 0)
+          ? sumDecimals(priced.map((row) => row.valueUsd))
           : undefined,
         addressCount: details.reduce((sum, row) => sum + row.addressCount, 0),
         details,
       };
     })
     .toSorted((a, b) => a.assetSymbol.localeCompare(b.assetSymbol));
-  const allocationAssets = assetDetails.filter((asset) => asset.totalBalance > 0);
+  const allocationAssets = assetDetails.filter((asset) => compareDecimals(asset.totalBalance, 0) > 0);
   const useUsdAllocation = allocationAssets.length > 0
-    && allocationAssets.every((asset) => asset.valueUsd !== undefined && asset.valueUsd > 0);
+    && allocationAssets.every((asset) => asset.valueUsd !== undefined && compareDecimals(asset.valueUsd, 0) > 0);
   const chartAssets = allocationAssets
     .map((asset, index) => ({
       ...asset,
       color: allocationColors[index % allocationColors.length],
-      weight: useUsdAllocation ? asset.valueUsd! : asset.totalBalance,
+      weight: Number(useUsdAllocation ? asset.valueUsd! : asset.totalBalance),
     }));
   const totalChartWeight = chartAssets.reduce((sum, asset) => sum + asset.weight, 0);
   let chartCursor = 0;
@@ -469,7 +469,7 @@ export default function OverviewPage() {
             {
               title: t('Total balance'),
               align: 'right',
-              sorter: (a, b) => a.totalBalance - b.totalBalance,
+              sorter: (a, b) => compareDecimals(a.totalBalance, b.totalBalance),
               render: (_, row) => `${formatAmount(row.totalBalance)} ${row.assetSymbol}`,
             },
             {

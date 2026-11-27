@@ -1,12 +1,29 @@
 const API_BASE = (import.meta.env.VITE_CUSTODY_API_BASE ?? '').replace(/\/$/, '');
 const GET_CACHE_TTL_MS = 10_000;
+const MAX_GET_CACHE_ENTRIES = 128;
 
 type CachedGet = {
   expiresAt: number;
   promise: Promise<unknown>;
+  controller: AbortController;
+  waiters: number;
+  settled: boolean;
 };
 
 const getCache = new Map<string, CachedGet>();
+
+function pruneGetCache(now: number) {
+  for (const [key, entry] of getCache) {
+    if (entry.expiresAt <= now) {
+      getCache.delete(key);
+    }
+  }
+  while (getCache.size >= MAX_GET_CACHE_ENTRIES) {
+    const oldestKey = getCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    getCache.delete(oldestKey);
+  }
+}
 
 export class ApiError extends Error {
   readonly status: number;
@@ -55,37 +72,73 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   return payload as T;
 }
 
-function cachedGet<T>(path: string): Promise<T> {
-  const now = Date.now();
-  const cached = getCache.get(path);
-  if (cached && cached.expiresAt > now) {
-    return cached.promise as Promise<T>;
-  }
-  const promise = apiRequest<T>(path).catch((error: unknown) => {
-    if (getCache.get(path)?.promise === promise) {
-      getCache.delete(path);
-    }
-    throw error;
-  });
-  getCache.set(path, { expiresAt: now + GET_CACHE_TTL_MS, promise });
-  return promise;
-}
-
-function withAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
-  if (!signal) return promise;
-  if (signal.aborted) {
+function cachedGet<T>(path: string, signal?: AbortSignal): Promise<T> {
+  if (signal?.aborted) {
     return Promise.reject(new DOMException('Request aborted', 'AbortError'));
   }
+  const now = Date.now();
+  let entry = getCache.get(path);
+  if (!entry || entry.expiresAt <= now) {
+    pruneGetCache(now);
+    const controller = new AbortController();
+    const created: CachedGet = {
+      expiresAt: now + GET_CACHE_TTL_MS,
+      controller,
+      waiters: 0,
+      settled: false,
+      promise: Promise.resolve(),
+    };
+    created.promise = apiRequest<T>(path, { signal: controller.signal })
+      .then((result) => {
+        created.settled = true;
+        return result;
+      })
+      .catch((error: unknown) => {
+        created.settled = true;
+        if (getCache.get(path) === created) {
+          getCache.delete(path);
+        }
+        throw error;
+      });
+    getCache.set(path, created);
+    entry = created;
+  }
+  const activeEntry = entry;
+  activeEntry.waiters += 1;
+  const release = (abortIfIdle: boolean) => {
+    activeEntry.waiters = Math.max(0, activeEntry.waiters - 1);
+    if (abortIfIdle && activeEntry.waiters === 0 && !activeEntry.settled) {
+      if (getCache.get(path) === activeEntry) {
+        getCache.delete(path);
+      }
+      activeEntry.controller.abort();
+    }
+  };
+  if (!signal) {
+    return (activeEntry.promise as Promise<T>).finally(() => release(false));
+  }
   return new Promise<T>((resolve, reject) => {
-    const abort = () => reject(new DOMException('Request aborted', 'AbortError'));
+    let finished = false;
+    const abort = () => {
+      if (finished) return;
+      finished = true;
+      release(true);
+      reject(new DOMException('Request aborted', 'AbortError'));
+    };
     signal.addEventListener('abort', abort, { once: true });
-    promise.then(
+    (activeEntry.promise as Promise<T>).then(
       (value) => {
+        if (finished) return;
+        finished = true;
         signal.removeEventListener('abort', abort);
+        release(false);
         resolve(value);
       },
       (error: unknown) => {
+        if (finished) return;
+        finished = true;
         signal.removeEventListener('abort', abort);
+        release(false);
         reject(error);
       },
     );
@@ -94,7 +147,7 @@ function withAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
 
 export const api = {
   get<T>(path: string, signal?: AbortSignal) {
-    return withAbort(cachedGet<T>(path), signal);
+    return cachedGet<T>(path, signal);
   },
   post<T>(path: string, body?: unknown, headers?: HeadersInit) {
     invalidateApiCache();

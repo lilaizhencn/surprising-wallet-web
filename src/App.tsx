@@ -28,7 +28,7 @@ const AssetRecoveriesPage = lazyRoute(() => import('./pages/AssetRecoveriesPage'
 const ROUTE_RELOAD_PREFIX = 'wallet-web:route-reload:';
 const ROUTE_ERROR_RELOAD_PREFIX = 'wallet-web:route-error-reload:';
 
-function lazyRoute<T extends ComponentType<any>>(loader: () => Promise<{ default: T }>) {
+function lazyRoute<P extends object>(loader: () => Promise<{ default: ComponentType<P> }>) {
   return lazy(async () => {
     const reloadKey = `${ROUTE_RELOAD_PREFIX}${window.location.pathname}`;
     try {
@@ -39,7 +39,7 @@ function lazyRoute<T extends ComponentType<any>>(loader: () => Promise<{ default
       if (!sessionStorage.getItem(reloadKey)) {
         sessionStorage.setItem(reloadKey, '1');
         window.location.reload();
-        return new Promise<{ default: T }>(() => undefined);
+        return new Promise<{ default: ComponentType<P> }>(() => undefined);
       }
       throw error;
     }
