@@ -529,9 +529,9 @@ describe('platform Console route', () => {
           environment: 'test2',
         });
       }
-      if (path === '/custody/platform/v1/wallet-config/chains/1/rpc-nodes/3'
-          && init?.method === 'PATCH') {
-        return jsonResponse({});
+      if (path === '/custody/platform/v1/wallet-config/chains/1/rpc-nodes/3/test'
+          && init?.method === 'POST') {
+        return jsonResponse({ success: true, statusCode: 200, latencyMs: 12, checkedAt: timestamp });
       }
       if (path.startsWith('/custody/platform/v1/wallet-config/audit-log')) {
         return jsonResponse(pageFixture([{
@@ -741,18 +741,17 @@ describe('platform Console route', () => {
     expect(await screen.findByRole('spinbutton', { name: 'EVM Chain ID' })).toHaveDisplayValue('31337');
   }, 15_000);
 
-  it('toggles an RPC node directly from the RPC list', async () => {
+  it('tests an RPC node from the read-only RPC list', async () => {
     render(<MemoryRouter initialEntries={['/platform/wallet-config/chains/1']}><App /></MemoryRouter>);
 
     const heading = await screen.findByRole('heading', { name: 'RPC nodes', level: 2 });
     const section = heading.closest('section');
     expect(section).not.toBeNull();
-    fireEvent.click(within(section as HTMLElement).getByRole('button', { name: 'Disable' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'OK' }));
+    fireEvent.click(within(section as HTMLElement).getByRole('button', { name: /Test/ }));
 
     await waitFor(() => expect(globalThis.fetch).toHaveBeenCalledWith(
-      '/custody/platform/v1/wallet-config/chains/1/rpc-nodes/3',
-      expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ enabled: false }) }),
+      '/custody/platform/v1/wallet-config/chains/1/rpc-nodes/3/test',
+      expect.objectContaining({ method: 'POST' }),
     ));
   }, 30_000);
 

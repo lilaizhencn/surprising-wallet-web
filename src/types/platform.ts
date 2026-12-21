@@ -100,14 +100,12 @@ export type WalletRpcNode = {
   priority: number;
   minRequestIntervalMs: number;
   enabled: boolean;
-  renewalDueAt?: string | null;
+  inCooldown?: boolean;
   remark?: string | null;
   lastCheckedAt?: string | null;
   lastLatencyMs?: number | null;
   lastHttpStatus?: number | null;
   lastError?: string | null;
-  createdAt: string;
-  updatedAt: string;
 };
 
 export type WalletToken = {

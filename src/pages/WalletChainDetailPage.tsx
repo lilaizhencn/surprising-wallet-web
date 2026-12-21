@@ -19,7 +19,6 @@ import {
 } from 'antd';
 import {
   ArrowLeftOutlined,
-  DeleteOutlined,
   EditOutlined,
   ExperimentOutlined,
   PlusOutlined,
@@ -34,25 +33,7 @@ import { ErrorState } from '../components/ErrorState';
 import { useApiQuery } from '../hooks/useApiQuery';
 import type { WalletChain, WalletChainDetail, WalletRpcNode, WalletToken } from '../types/platform';
 import { formatDate } from '../utils/format';
-import { translateWalletConfigMessage } from '../utils/walletConfigMessage';
 import { useI18n } from '../i18n';
-
-type RpcFormValues = {
-  environment: string;
-  nodeLabel: string;
-  purpose: string;
-  connectionType: string;
-  rpcUrl: string;
-  authType: string;
-  authHeaderName?: string;
-  apiKey?: string;
-  username?: string;
-  password?: string;
-  priority: number;
-  minRequestIntervalMs: number;
-  enabled: boolean;
-  remark?: string;
-};
 
 type TokenFormValues = {
   chain: string;
@@ -81,15 +62,11 @@ export default function WalletChainDetailPage() {
   const { message } = App.useApp();
   const { t } = useI18n();
   const [editChain, setEditChain] = useState(false);
-  const [rpcOpen, setRpcOpen] = useState(false);
-  const [editingRpc, setEditingRpc] = useState<WalletRpcNode>();
   const [tokenOpen, setTokenOpen] = useState(false);
   const [editingToken, setEditingToken] = useState<WalletToken>();
   const [saving, setSaving] = useState(false);
-  const [togglingRpcId, setTogglingRpcId] = useState<number>();
   const [chainForm] = Form.useForm<WalletChainFormValues>();
   const [switchForm] = Form.useForm();
-  const [rpcForm] = Form.useForm<RpcFormValues>();
   const [tokenForm] = Form.useForm<TokenFormValues>();
   const endpoint = `/custody/platform/v1/wallet-config/chains/${chainId}`;
 
@@ -168,54 +145,6 @@ export default function WalletChainDetailPage() {
     }
   };
 
-  const openRpc = (node?: WalletRpcNode) => {
-    setEditingRpc(node);
-    rpcForm.resetFields();
-    rpcForm.setFieldsValue(node ? {
-      environment: node.environment,
-      nodeLabel: node.nodeLabel,
-      purpose: node.purpose,
-      connectionType: node.connectionType,
-      rpcUrl: node.rpcUrl,
-      authType: node.authType,
-      authHeaderName: node.authHeaderName ?? undefined,
-      priority: node.priority,
-      minRequestIntervalMs: node.minRequestIntervalMs,
-      enabled: node.enabled,
-      remark: node.remark ?? undefined,
-    } : {
-      environment: query.data?.environment ?? 'dev',
-      purpose: 'rpc',
-      connectionType: 'HTTP_JSON_RPC',
-      authType: 'NONE',
-      priority: 100,
-      minRequestIntervalMs: 0,
-      enabled: false,
-    });
-    setRpcOpen(true);
-  };
-
-  const saveRpc = async () => {
-    if (!session) return;
-    const values = await rpcForm.validateFields();
-    setSaving(true);
-    try {
-      if (editingRpc) {
-        await api.patch(`${endpoint}/rpc-nodes/${editingRpc.id}`, values);
-      } else {
-        await api.post(`${endpoint}/rpc-nodes`, values);
-      }
-      await message.success(t(editingRpc ? 'RPC node updated' : 'RPC node created'));
-      setRpcOpen(false);
-      rpcForm.resetFields();
-      refetchAll();
-    } catch (error) {
-      void message.error(t(error instanceof Error ? error.message : 'Unable to save RPC node'));
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const testRpc = async (node: WalletRpcNode) => {
     if (!session) return;
     try {
@@ -238,32 +167,6 @@ export default function WalletChainDetailPage() {
       query.refetch();
     } catch (error) {
       void message.error(t(error instanceof Error ? error.message : 'Unable to test RPC node'));
-    }
-  };
-
-  const toggleRpc = async (node: WalletRpcNode) => {
-    if (!session) return;
-    setTogglingRpcId(node.id);
-    try {
-      await api.patch(`${endpoint}/rpc-nodes/${node.id}`, { enabled: !node.enabled });
-      await message.success(t(node.enabled ? 'RPC node disabled' : 'RPC node enabled'));
-      refetchAll();
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : 'Unable to update RPC node status';
-      void message.error(translateWalletConfigMessage(detail, t));
-    } finally {
-      setTogglingRpcId(undefined);
-    }
-  };
-
-  const deleteRpc = async (node: WalletRpcNode) => {
-    if (!session) return;
-    try {
-      await api.delete(`${endpoint}/rpc-nodes/${node.id}`);
-      await message.success(t('RPC node deleted'));
-      refetchAll();
-    } catch (error) {
-      void message.error(t(error instanceof Error ? error.message : 'Unable to delete RPC node'));
     }
   };
 
@@ -463,19 +366,16 @@ export default function WalletChainDetailPage() {
               <div>
                 <Typography.Title level={2}>{t('RPC nodes')}</Typography.Title>
                 <Typography.Text type="secondary">
-                  {t('Credentials are write-only. Empty secret fields retain the stored value.')}
+                  {t('Read-only view loaded from chain-rpc.yaml. Update the config file and restart to change nodes.')}
                 </Typography.Text>
               </div>
-              <Button type="primary" icon={<PlusOutlined />} onClick={() => openRpc()}>
-                {t('Add RPC')}
-              </Button>
             </div>
             <Table<WalletRpcNode>
               rowKey="id"
               dataSource={data.rpcNodes}
               pagination={false}
               locale={{ emptyText: <Empty description={t('No RPC nodes configured')} /> }}
-              scroll={{ x: 1480 }}
+              scroll={{ x: 1320 }}
               columns={[
                 {
                   title: t('Node'),
@@ -507,14 +407,19 @@ export default function WalletChainDetailPage() {
                 },
                 {
                   title: t('Health'),
-                  width: 130,
-                  render: (_, row) => row.lastCheckedAt ? (
-                    <><Tag color={row.lastError ? 'red' : 'green'}>
-                      {t(row.lastError ? 'Failed' : 'Healthy')}
-                    </Tag><br /><Typography.Text type="secondary">
-                      {row.lastLatencyMs} ms{row.lastHttpStatus ? ` · HTTP ${row.lastHttpStatus}` : ''}
-                    </Typography.Text></>
-                  ) : t('Not tested'),
+                  width: 140,
+                  render: (_, row) => (
+                    <Space orientation="vertical" size={0}>
+                      {row.inCooldown ? <Tag color="orange">{t('Cooldown')}</Tag> : null}
+                      {row.lastCheckedAt ? (
+                        <><Tag color={row.lastError ? 'red' : 'green'}>
+                          {t(row.lastError ? 'Failed' : 'Healthy')}
+                        </Tag><Typography.Text type="secondary">
+                          {row.lastLatencyMs} ms{row.lastHttpStatus ? ` · HTTP ${row.lastHttpStatus}` : ''}
+                        </Typography.Text></>
+                      ) : t('Not tested')}
+                    </Space>
+                  ),
                 },
                 {
                   title: t('Status'),
@@ -532,27 +437,9 @@ export default function WalletChainDetailPage() {
                 {
                   title: t('Actions'),
                   fixed: 'right',
-                  width: 340,
+                  width: 120,
                   render: (_, row) => (
-                    <Space>
-                      <Button size="small" icon={<ExperimentOutlined />} onClick={() => testRpc(row)}>{t('Test')}</Button>
-                      <Button size="small" icon={<EditOutlined />} onClick={() => openRpc(row)}>{t('Edit')}</Button>
-                      <Popconfirm
-                        title={t(row.enabled ? 'Disable this RPC node?' : 'Enable this RPC node?')}
-                        onConfirm={() => toggleRpc(row)}
-                      >
-                        <Button
-                          size="small"
-                          danger={row.enabled}
-                          loading={togglingRpcId === row.id}
-                        >
-                          {t(row.enabled ? 'Disable' : 'Enable')}
-                        </Button>
-                      </Popconfirm>
-                      <Popconfirm title={t('Delete this disabled RPC node?')} onConfirm={() => deleteRpc(row)}>
-                        <Button size="small" danger icon={<DeleteOutlined />} disabled={row.enabled}>{t('Delete')}</Button>
-                      </Popconfirm>
-                    </Space>
+                    <Button size="small" icon={<ExperimentOutlined />} onClick={() => testRpc(row)}>{t('Test')}</Button>
                   ),
                 },
               ]}
@@ -656,33 +543,6 @@ export default function WalletChainDetailPage() {
         destroyOnHidden
       >
         <Form form={chainForm} layout="vertical"><WalletChainForm switches={false} /></Form>
-      </Modal>
-
-      <Modal
-        title={t(editingRpc ? 'Edit RPC node' : 'Add RPC node')}
-        open={rpcOpen}
-        width={860}
-        confirmLoading={saving}
-        onOk={saveRpc}
-        onCancel={() => setRpcOpen(false)}
-        destroyOnHidden
-      >
-        <Form form={rpcForm} layout="vertical" className="chain-editor-grid">
-          <Form.Item name="environment" label={t('Environment')} rules={[{ required: true }]}><Input /></Form.Item>
-          <Form.Item name="nodeLabel" label={t('Node label')} rules={[{ required: true }]}><Input /></Form.Item>
-          <Form.Item name="purpose" label={t('Purpose')} rules={[{ required: true }]}><Input /></Form.Item>
-          <Form.Item name="priority" label={t('Priority')} rules={[{ required: true }]}><InputNumber min={0} /></Form.Item>
-          <Form.Item name="connectionType" label={t('Connection type')} rules={[{ required: true }]}><Input /></Form.Item>
-          <Form.Item name="authType" label={t('Auth type')} rules={[{ required: true }]}><Input /></Form.Item>
-          <Form.Item name="authHeaderName" label={t('Auth header')}><Input /></Form.Item>
-          <Form.Item name="minRequestIntervalMs" label={t('Min interval (ms)')} rules={[{ required: true }]}><InputNumber min={0} /></Form.Item>
-          <Form.Item className="chain-editor-span" name="rpcUrl" label={t('RPC URL')} rules={[{ required: true }, { type: 'url' }]}><Input /></Form.Item>
-          <Form.Item name="apiKey" label={t(editingRpc?.apiKeyConfigured ? 'Replace API key' : 'API key')}><Input.Password autoComplete="new-password" /></Form.Item>
-          <Form.Item name="username" label={t(editingRpc?.usernameConfigured ? 'Replace username' : 'Username')}><Input autoComplete="off" /></Form.Item>
-          <Form.Item name="password" label={t(editingRpc?.passwordConfigured ? 'Replace password' : 'Password')}><Input.Password autoComplete="new-password" /></Form.Item>
-          <Form.Item name="enabled" label={t('Enabled')} valuePropName="checked"><Switch /></Form.Item>
-          <Form.Item className="chain-editor-span" name="remark" label={t('Remark')}><Input.TextArea rows={2} /></Form.Item>
-        </Form>
       </Modal>
 
       <Modal
