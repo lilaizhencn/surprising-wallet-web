@@ -23,6 +23,7 @@ import {
   ExperimentOutlined,
   PlusOutlined,
   ReloadOutlined,
+  SearchOutlined,
 } from '@ant-design/icons';
 import { useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api/client';
@@ -31,7 +32,13 @@ import { AssetLogo, ChainLogo } from '../components/Web3Logo';
 import { WalletChainForm, type WalletChainFormValues } from '../components/WalletChainForm';
 import { ErrorState } from '../components/ErrorState';
 import { useApiQuery } from '../hooks/useApiQuery';
-import type { WalletChain, WalletChainDetail, WalletRpcNode, WalletToken } from '../types/platform';
+import type {
+  WalletChain,
+  WalletChainDetail,
+  WalletRpcNode,
+  WalletToken,
+  WalletTokenInspectResult,
+} from '../types/platform';
 import { formatDate } from '../utils/format';
 import { useI18n } from '../i18n';
 
@@ -64,6 +71,8 @@ export default function WalletChainDetailPage() {
   const [editChain, setEditChain] = useState(false);
   const [tokenOpen, setTokenOpen] = useState(false);
   const [editingToken, setEditingToken] = useState<WalletToken>();
+  const [inspectingToken, setInspectingToken] = useState(false);
+  const [tokenInspect, setTokenInspect] = useState<WalletTokenInspectResult | null>(null);
   const [saving, setSaving] = useState(false);
   const [chainForm] = Form.useForm<WalletChainFormValues>();
   const [switchForm] = Form.useForm();
@@ -173,6 +182,7 @@ export default function WalletChainDetailPage() {
   const openToken = (token?: WalletToken) => {
     if (!query.data) return;
     setEditingToken(token);
+    setTokenInspect(null);
     tokenForm.resetFields();
     tokenForm.setFieldsValue(token ? {
       chain: token.chain,
@@ -193,11 +203,51 @@ export default function WalletChainDetailPage() {
     } : {
       chain: query.data.chain.chain,
       network: query.data.chain.network,
-      decimals: 18,
-      enabled: false,
+      decimals: 6,
+      enabled: true,
       collectEnabled: false,
     } as TokenFormValues);
     setTokenOpen(true);
+  };
+
+  const inspectTokenOnChain = async () => {
+    if (!session || !query.data) return;
+    const contractAddress = (tokenForm.getFieldValue('contractAddress') ?? '').trim();
+    if (!contractAddress) {
+      void message.warning(t('Enter a contract address first'));
+      return;
+    }
+    setInspectingToken(true);
+    setTokenInspect(null);
+    try {
+      const result = await api.post<WalletTokenInspectResult>(
+        '/custody/platform/v1/wallet-config/tokens/inspect',
+        {
+          chain: query.data.chain.chain,
+          network: query.data.chain.network,
+          contractAddress,
+        },
+      );
+      setTokenInspect(result);
+      const patch: Partial<TokenFormValues> = {
+        contractAddress: result.contractAddress || contractAddress,
+      };
+      if (result.suggestedSymbol) patch.symbol = result.suggestedSymbol;
+      if (result.standard) patch.standard = result.standard;
+      if (result.decimals !== null && result.decimals !== undefined) patch.decimals = result.decimals;
+      if (result.contractAddressBase58) patch.contractAddressBase58 = result.contractAddressBase58;
+      if (result.contractAddressHex) patch.contractAddressHex = result.contractAddressHex;
+      tokenForm.setFieldsValue(patch);
+      if (result.verifiedOnChain) {
+        void message.success(t('Token metadata loaded from chain'));
+      } else {
+        void message.info(t(result.detail));
+      }
+    } catch (error) {
+      void message.error(t(error instanceof Error ? error.message : 'Unable to inspect token on-chain'));
+    } finally {
+      setInspectingToken(false);
+    }
   };
 
   const saveToken = async () => {
@@ -560,15 +610,52 @@ export default function WalletChainDetailPage() {
             showIcon
             type="info"
             title={t('Token validation is enforced by the backend')}
-            description={t('When an EVM token is enabled, the backend verifies the RPC chain ID, deployed contract bytecode, symbol and decimals before saving.')}
+            description={t('Enter a contract address and click Fetch from chain to auto-fill token metadata. Before enabling, the backend verifies on-chain contract existence, decimals and symbol.')}
           />
           <Form.Item name="chain" label={t('Chain')}><Input readOnly /></Form.Item>
           <Form.Item name="network" label={t('Network')}><Input readOnly /></Form.Item>
+          <Form.Item
+            className="chain-editor-span"
+            label={t('Contract address')}
+            required
+          >
+            <Space.Compact style={{ width: '100%' }}>
+              <Form.Item name="contractAddress" noStyle rules={[{ required: true }]}>
+                <Input placeholder={t('Paste token contract / mint address')} />
+              </Form.Item>
+              <Button
+                icon={<SearchOutlined />}
+                loading={inspectingToken}
+                onClick={inspectTokenOnChain}
+              >
+                {t('Fetch from chain')}
+              </Button>
+            </Space.Compact>
+          </Form.Item>
+          {tokenInspect ? (
+            <Alert
+              className="chain-editor-span"
+              showIcon
+              type={tokenInspect.verifiedOnChain ? 'success' : 'warning'}
+              title={tokenInspect.verifiedOnChain
+                ? t('On-chain token verified: {summary}', {
+                  summary: [
+                    tokenInspect.name,
+                    tokenInspect.onChainSymbol ? `(${tokenInspect.onChainSymbol})` : null,
+                    tokenInspect.standard,
+                    tokenInspect.decimals !== null && tokenInspect.decimals !== undefined
+                      ? `${tokenInspect.decimals} decimals`
+                      : null,
+                  ].filter(Boolean).join(' · '),
+                })
+                : t('Manual verification required')}
+              description={t(tokenInspect.detail)}
+            />
+          ) : null}
           <Form.Item name="symbol" label={t('Symbol')} rules={[{ required: true }]}><Input /></Form.Item>
           <Form.Item name="standard" label={t('Token standard')} rules={[{ required: true }]}><Input placeholder="ERC20" /></Form.Item>
           <Form.Item name="decimals" label={t('Decimals')} rules={[{ required: true }]}><InputNumber min={0} max={38} /></Form.Item>
           <Form.Item name="confirmationRequired" label={t('Confirmations')}><InputNumber min={0} /></Form.Item>
-          <Form.Item className="chain-editor-span" name="contractAddress" label={t('Contract address')} rules={[{ required: true }]}><Input /></Form.Item>
           <Form.Item name="contractAddressBase58" label={t('Base58 contract')}><Input /></Form.Item>
           <Form.Item name="contractAddressHex" label={t('Hex contract')}><Input /></Form.Item>
           <Form.Item name="gasStrategy" label={t('Gas strategy')}><Input /></Form.Item>

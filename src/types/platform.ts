@@ -108,6 +108,22 @@ export type WalletRpcNode = {
   lastError?: string | null;
 };
 
+export type WalletTokenInspectResult = {
+  chain: string;
+  network: string;
+  family?: string | null;
+  contractAddress: string;
+  contractAddressBase58?: string | null;
+  contractAddressHex?: string | null;
+  standard?: string | null;
+  onChainSymbol?: string | null;
+  suggestedSymbol?: string | null;
+  name?: string | null;
+  decimals?: number | null;
+  verifiedOnChain: boolean;
+  detail: string;
+};
+
 export type WalletToken = {
   id: number;
   chain: string;
